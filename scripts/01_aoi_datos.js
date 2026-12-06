@@ -1,3 +1,13 @@
+
+/************************************************************
+ * APAIT - GRUPO O
+ * CAMP FIRE (CALIFORNIA, 2018)
+ * ARCHIVO: 01_paoi_datos.js
+ *
+ * PASO 1.
+ ************************************************************/
+
+
 // 1. Cargar la colección MTBS
 var mtbs = ee.FeatureCollection(
   'USFS/GTAC/MTBS/burned_area_boundaries/v1'
