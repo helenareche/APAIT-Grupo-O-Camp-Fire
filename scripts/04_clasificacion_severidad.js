@@ -4,10 +4,8 @@
  * CAMP FIRE (CALIFORNIA, 2018)
  * ARCHIVO: 04_clasificacion_severidad.js
  *
- * OBJETIVO: Clasificar el incendio según su severidad
- * siguiendo el ejemplo sesion_2c.js del profesor.
+ * PASO 4. CLASIFICACIÓN DE LA SEVERIDAD
  ************************************************************/
-
 
 // 1. CARGAR EL PERÍMETRO OFICIAL Y DEFINIR EL AOI
 
@@ -19,9 +17,11 @@ var paradise = ee.Geometry.Point([-121.6219, 39.7596]);
 
 var campFire = mtbs
   .filter(ee.Filter.eq('Incid_Name', 'CAMP'))
-  .filterBounds(paradise);
+  .filterBounds(paradise.buffer(50000));
 
-var perimetroCamp = ee.Feature(campFire.first()).geometry();
+var registroCamp = ee.Feature(campFire.first());
+
+var perimetroCamp = registroCamp.geometry();
 
 var aoi = perimetroCamp.buffer(10000);
 
@@ -76,17 +76,19 @@ var imagenPOST = coleccionPOST
   .clip(aoi);
 
 var NBR_PRE = imagenPRE
-  .normalizedDifference(['B8', 'B12']);
+  .normalizedDifference(['B8', 'B12'])
+  .rename('NBR_PRE');
 
 var NBR_POST = imagenPOST
-  .normalizedDifference(['B8', 'B12']);
+  .normalizedDifference(['B8', 'B12'])
+  .rename('NBR_POST');
 
 var dNBR = NBR_PRE
   .subtract(NBR_POST)
   .rename('dNBR');
 
 
-// 5. CLASIFICAR LA SEVERIDAD SEGÚN LOS UMBRALES DEL PROFESOR
+// 5. CLASIFICAR LA SEVERIDAD
 
 // 0 = No quemado
 // 1 = Severidad baja
@@ -104,20 +106,23 @@ var severidad = dNBR.multiply(0)
   .clip(aoi);
 
 
-// 6. DEFINIR LOS COLORES DE LAS CLASES
+// 6. DEFINIR LOS COLORES DE LAS CINCO CLASES
 
 var PALETA_SEV = [
-  'ffffff',
-  'fee08b',
-  'fdae61',
-  'f46d43',
-  'a50026'
+  'ffffff',  // 0: No quemado
+  'fee08b',  // 1: Baja
+  'fdae61',  // 2: Moderada-baja
+  'f46d43',  // 3: Moderada-alta
+  'a50026'   // 4: Alta
 ];
+
+
+// 7. MOSTRAR LA CLASIFICACIÓN EN EL MAPA
 
 Map.centerObject(perimetroCamp, 10);
 
 Map.addLayer(
-  severidad.selfMask(),
+  severidad,
   {
     min: 0,
     max: 4,
@@ -133,27 +138,37 @@ Map.addLayer(
 );
 
 
-// 7. CALCULAR LAS HECTÁREAS DE CADA CLASE
+// 8. CALCULAR LAS HECTÁREAS DE CADA CLASE
 
 function calcularSuperficiePorClase(geometria) {
 
-  var imagenAreas = ee.Image.pixelArea()
+  // Calcular el área de cada píxel en hectáreas.
+  var areaHa = ee.Image.pixelArea()
     .divide(10000)
-    .addBands(severidad)
-    .updateMask(severidad.gt(0));
+    .rename('hectareas');
 
+  // Añadir la banda de clasificación.
+  var imagenAreas = areaHa.addBands(severidad);
+
+  // Excluir la clase 0: no quemado.
+  imagenAreas = imagenAreas.updateMask(severidad.gt(0));
+
+  // Sumar las hectáreas agrupándolas por clase.
   var resultado = imagenAreas.reduceRegion({
     reducer: ee.Reducer.sum().group({
       groupField: 1,
       groupName: 'clase'
     }),
     geometry: geometria,
+    crs: proyeccionAnalisis,
     scale: 20,
     maxPixels: 1e10
   });
 
+  // Recuperar los grupos de resultados.
   var grupos = ee.List(resultado.get('groups'));
 
+  // Nombres de las clases.
   var nombres = ee.List([
     '',
     'Baja',
@@ -162,25 +177,28 @@ function calcularSuperficiePorClase(geometria) {
     'Alta'
   ]);
 
-  var tabla = ee.FeatureCollection(grupos.map(function(grupo) {
+  // Crear una tabla con las hectáreas de cada clase.
+  var tabla = ee.FeatureCollection(
+    grupos.map(function(grupo) {
 
-    grupo = ee.Dictionary(grupo);
+      grupo = ee.Dictionary(grupo);
 
-    var clase = ee.Number(grupo.get('clase'));
+      var clase = ee.Number(grupo.get('clase'));
 
-    return ee.Feature(null, {
-      clase: nombres.get(clase),
-      codigo: clase,
-      hectareas: grupo.get('sum')
-    });
+      return ee.Feature(null, {
+        clase: nombres.get(clase),
+        codigo: clase,
+        hectareas: grupo.get('sum')
+      });
 
-  }));
+    })
+  );
 
   return tabla;
 }
 
 
-// 8. CALCULAR LAS SUPERFICIES EN EL AOI
+// 9. CALCULAR LAS SUPERFICIES EN TODO EL AOI
 
 var superficiesAOI = calcularSuperficiePorClase(aoi);
 
@@ -190,17 +208,19 @@ print(
 );
 
 
-// 9. CALCULAR LAS SUPERFICIES DENTRO DEL PERÍMETRO MTBS
+// 10. CALCULAR LAS SUPERFICIES DENTRO DEL PERÍMETRO MTBS
 
-var superficiesPerimetro = calcularSuperficiePorClase(perimetroCamp);
+var superficiesPerimetro = calcularSuperficiePorClase(
+  perimetroCamp
+);
 
 print(
-  'Hectáreas por clase de severidad dentro del perímetro MTBS:',
+  'Hectáreas por clase dentro del perímetro MTBS:',
   superficiesPerimetro
 );
 
 
-// 10. MOSTRAR EL GRÁFICO DE SUPERFICIES POR CLASE
+// 11. MOSTRAR EL GRÁFICO DE SUPERFICIES
 
 var graficoSeveridad = ui.Chart.feature.byFeature({
   features: superficiesAOI,
@@ -210,15 +230,21 @@ var graficoSeveridad = ui.Chart.feature.byFeature({
 .setChartType('ColumnChart')
 .setOptions({
   title: 'Superficie por clase de severidad - Camp Fire',
-  hAxis: {title: 'Clase de severidad'},
-  vAxis: {title: 'Superficie (hectáreas)'},
-  legend: {position: 'none'}
+  hAxis: {
+    title: 'Clase de severidad'
+  },
+  vAxis: {
+    title: 'Superficie (hectáreas)'
+  },
+  legend: {
+    position: 'none'
+  }
 });
 
 print('Gráfico de severidad:', graficoSeveridad);
 
 
-// 11. AÑADIR LA LEYENDA AL MAPA
+// 12. CREAR LA LEYENDA DEL MAPA
 
 var leyenda = ui.Panel({
   style: {
@@ -238,24 +264,25 @@ var tituloLeyenda = ui.Label({
 
 leyenda.add(tituloLeyenda);
 
+
+// Nombres y colores de las cinco clases.
 var nombresClases = [
+  'Sin quemar',
   'Baja',
   'Moderada-baja',
   'Moderada-alta',
   'Alta'
 ];
 
-var coloresClases = [
-  'fee08b',
-  'fdae61',
-  'f46d43',
-  'a50026'
-];
+var coloresClases = PALETA_SEV;
 
+
+// Crear una fila de leyenda para cada clase.
 for (var i = 0; i < nombresClases.length; i++) {
 
   var fila = ui.Panel({
     widgets: [
+
       ui.Label({
         style: {
           backgroundColor: '#' + coloresClases[i],
@@ -270,6 +297,7 @@ for (var i = 0; i < nombresClases.length; i++) {
           margin: '0 0 4px 0'
         }
       })
+
     ],
     layout: ui.Panel.Layout.Flow('horizontal')
   });
@@ -277,4 +305,5 @@ for (var i = 0; i < nombresClases.length; i++) {
   leyenda.add(fila);
 }
 
+// Añadir la leyenda al mapa.
 Map.add(leyenda);
