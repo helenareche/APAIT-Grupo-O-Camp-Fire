@@ -44,7 +44,6 @@ El análisis se realizará mediante Google Earth Engine e incluirá:
 ## 5. Estructura del repositorio
 
 - `scripts/`: códigos de Google Earth Engine.
-- `datos/`: información auxiliar y fuentes de datos.
 - `resultados/`: mapas, tablas y archivos exportados.
 
 ## 6. Herramientas
