@@ -456,3 +456,150 @@ print(
   'Umbral Otsu calculado solo dentro del perímetro MTBS:',
   umbralOtsuPerimetro
 );
+
+
+/************************************************************
+ * 21. COMPROBACIONES DE DIAGNÓSTICO
+ ************************************************************/
+
+var proyeccion = dNBR.projection();
+
+// Comprobación 1: fracción del perímetro con dNBR válido (1 = todo)
+print('1. Fracción del perímetro con dNBR válido:',
+  dNBR.mask().reduceRegion({
+    reducer: ee.Reducer.mean(),
+    geometry: perimetroCamp,
+    crs: proyeccion,
+    scale: 20,
+    maxPixels: 1e13,
+    tileScale: 4
+  }));
+
+// Comprobación 2: dNBR mediano en zona sin quemar (anillo exterior)
+var anillo = aoi.difference(perimetroCamp.buffer(1000));
+
+print('2. dNBR mediano en zona sin quemar:',
+  dNBR.reduceRegion({
+    reducer: ee.Reducer.median(),
+    geometry: anillo,
+    crs: proyeccion,
+    scale: 20,
+    maxPixels: 1e13,
+    tileScale: 4
+  }));
+  
+  
+  /************************************************************
+ * 22. DIAGNÓSTICO: ¿QUÉ HAY FUERA DEL PERÍMETRO?
+ ************************************************************/
+
+// NLCD 2016 (anterior al incendio). Comprobad nombre y banda en el catálogo.
+var nlcd = ee.ImageCollection('USGS/NLCD_RELEASES/2016_REL')
+  .filter(ee.Filter.eq('system:index', '2016'))
+  .first()
+  .select('landcover');
+
+var regionFuera = aoi.difference(perimetroCamp);
+
+// Hectáreas con dNBR > 0,10 FUERA del perímetro, por clase NLCD
+var fueraPorNLCD = ee.Image.pixelArea().divide(10000)
+  .updateMask(dNBR.gt(0.10))
+  .addBands(nlcd)
+  .reduceRegion({
+    reducer: ee.Reducer.sum().group({groupField: 1, groupName: 'clase'}),
+    geometry: regionFuera,
+    crs: proyeccion,
+    scale: 20,
+    maxPixels: 1e13,
+    tileScale: 4
+  });
+
+print('22a. Falsos positivos (>0,10) fuera del perímetro por clase NLCD:',
+  fueraPorNLCD);
+
+/************************************************************
+ * 23. SEVERIDAD MTBS DENTRO DEL PERÍMETRO (REFERENCIA)
+ ************************************************************/
+
+var sevMTBS = ee.Image(
+  ee.ImageCollection('USFS/GTAC/MTBS/annual_burn_severity_mosaics/v1')
+    .filterDate('2018-01-01', '2019-01-01')
+    .filterBounds(aoi)
+    .first()
+).select('Severity');
+
+var sevMTBSPorClase = ee.Image.pixelArea().divide(10000)
+  .addBands(sevMTBS)
+  .reduceRegion({
+    reducer: ee.Reducer.sum().group({groupField: 1, groupName: 'clase'}),
+    geometry: perimetroCamp,
+    crs: sevMTBS.projection(),
+    scale: 30,
+    maxPixels: 1e13,
+    tileScale: 4
+  });
+
+print('23. MTBS: ha por clase de severidad dentro del perímetro ' +
+  '(1 = sin quemar/baja, 2 = baja, 3 = moderada, 4 = alta):', sevMTBSPorClase);
+
+/************************************************************
+ * 24. OTSU EN UN ENTORNO MÁS EQUILIBRADO (perímetro + 2 km)
+ ************************************************************/
+
+var regionOtsu = perimetroCamp.buffer(2000);
+
+var hist2km = dNBR.reduceRegion({
+  reducer: ee.Reducer.histogram(255, 0.01),
+  geometry: regionOtsu,
+  crs: proyeccion,
+  scale: 20,
+  maxPixels: 1e13,
+  tileScale: 4
+}).get('dNBR');
+
+var umbralOtsu2km = ee.Number(otsu(hist2km));
+print('24. Otsu en perímetro + 2 km:', umbralOtsu2km);
+
+
+
+/************************************************************
+ * 25. SENSIBILIDAD AL UMBRAL (versión ligera)
+ ************************************************************/
+
+var zona2km = perimetroCamp.buffer(2000);
+
+// Referencia: MTBS clases 2-4 (baja, moderada, alta)
+var refQuemado = sevMTBS.gte(2).and(sevMTBS.lte(4)).unmask(0);
+
+// Cultivos NLCD 2016
+var cultivos = nlcd.eq(81).or(nlcd.eq(82)).unmask(0);
+
+function tablaUmbral(u) {
+  var nuestro = dNBR.gt(u).unmask(0).and(cultivos.not());
+
+  // 0 = ninguno, 1 = solo nuestro, 2 = solo MTBS, 3 = coinciden
+  var codigo = nuestro.add(refQuemado.multiply(2))
+    .rename('codigo').toByte();
+
+  var r = ee.Image.pixelArea().divide(10000)
+    .addBands(codigo)
+    .reduceRegion({
+      reducer: ee.Reducer.sum().group({
+        groupField: 1,
+        groupName: 'codigo'
+      }),
+      geometry: zona2km,
+      crs: proyeccion,
+      scale: 30,
+      maxPixels: 1e13,
+      tileScale: 16
+    });
+
+  print('Umbral ' + u + ' (1 = solo nuestro, 2 = solo MTBS, 3 = coinciden):', r);
+}
+
+// Ejecutad de uno en uno: dejad solo una línea sin comentar.
+tablaUmbral(0.10);
+//tablaUmbral(0.15);
+//tablaUmbral(0.20);
+//tablaUmbral(0.255);
