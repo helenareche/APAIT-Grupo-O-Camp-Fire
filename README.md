@@ -53,10 +53,6 @@ El análisis se realizará mediante Google Earth Engine e incluirá:
 - JavaScript.
 - GitHub.
 
-## 7. Resultados
-
-En esta sección se incorporarán los mapas, las estimaciones de superficie quemada, el desglose por severidad y cobertura, y los resultados de validación una vez completado el análisis.
-
 ## 8. Referencias
 
 - MTBS (Monitoring Trends in Burn Severity).
